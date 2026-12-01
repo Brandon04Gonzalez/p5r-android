@@ -1286,6 +1286,40 @@ static const char* const kDataProbe = "/analysis/main.bin";
 #endif
 static bool has_data(const std::string& root) { return access((root + kDataProbe).c_str(), R_OK) == 0; }
 
+// The game file comes from the home screen: its Play opens the file the player picked and hands it over in this same
+// process (NX_GAME_FD, or NX_GAME_NSP), then starts this activity. When Android brings the game back by itself in a
+// new process (it was killed in the background and its task is restored, or it is started from the recent apps after
+// a crash), nothing handed it over; with no data folder of the player's exefs either, the game would stop at once
+// ("exefs/main not found").
+static bool game_file_missing() {
+    const char* fd = std::getenv("NX_GAME_FD");
+    const char* nsp = std::getenv("NX_GAME_NSP");
+    return !(fd && *fd) && !(nsp && *nsp) && !has_data(nx::plat::g_root);
+}
+
+// Instead of that: the home screen (the package's launcher activity), and this activity finished. Called once the
+// window is there, so the app is in front: Android does not let an app in the background start an activity (the
+// restore after a kill in the background happens there: the activity waits, without a window, to be shown).
+static void open_home_screen(android_app* app) {
+    JNIEnv* env = nullptr;
+    if (app->activity->vm->AttachCurrentThread(&env, nullptr) == JNI_OK && env) {
+        jobject act = app->activity->clazz;
+        jclass actc = env->GetObjectClass(act);
+        jobject pm = env->CallObjectMethod(act, env->GetMethodID(actc, "getPackageManager",
+                                                                 "()Landroid/content/pm/PackageManager;"));
+        jobject pkg = env->CallObjectMethod(act, env->GetMethodID(actc, "getPackageName", "()Ljava/lang/String;"));
+        jobject intent = pm && pkg ? env->CallObjectMethod(pm, env->GetMethodID(env->GetObjectClass(pm),
+                                         "getLaunchIntentForPackage", "(Ljava/lang/String;)Landroid/content/Intent;"), pkg)
+                                   : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear(), intent = nullptr;
+        if (intent) env->CallVoidMethod(act, env->GetMethodID(actc, "startActivity", "(Landroid/content/Intent;)V"), intent);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        nx::log("android: no game file handed over (the game was restored without its home screen): %s",
+                intent ? "back to the home screen" : "no launcher activity found, finishing");
+    }
+    ANativeActivity_finish(app->activity);
+}
+
 extern "C" void android_main(android_app* app) {
     using namespace nx::plat;
     g_app = app;
@@ -1318,6 +1352,21 @@ extern "C" void android_main(android_app* app) {
     }
     // The picked folder wins over the app's own one; else the own one (adb push), else Internal storage/<title>.
     g_root = !chosen.empty() && has_data(chosen) ? chosen : has_data(own) ? own : shared;
+    // Restored without the home screen, so without the game file (game_file_missing): wait for the window (the app in
+    // front), open the home screen, and end this activity's thread when Android destroys it, before anything of the
+    // game started. A plain return, not the _exit below: the home screen runs in this same process.
+    if (game_file_missing()) {
+        bool sent = false;
+        for (;;) {
+            int events;
+            android_poll_source* src;
+            while (ALooper_pollOnce(100, nullptr, &events, reinterpret_cast<void**>(&src)) >= 0) {
+                if (src) src->process(app, src);
+                if (app->destroyRequested) return;
+            }
+            if (!sent && app->window) sent = true, open_home_screen(app);
+        }
+    }
     // config.txt's NX_* lines become environment variables (the NVN layer reads its switches with getenv), without
     // overriding a variable already set. Android defaults: handheld (720p, the lighter GPU load).
     {
