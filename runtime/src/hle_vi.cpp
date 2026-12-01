@@ -61,6 +61,11 @@ void vsync_thread() {
     plat::set_thread_name("vsync");
     uint64_t next = plat::monotonic_ns();
     for (;;) {
+        // No vsync in the background (the game holds at its present, nvn_queue.cpp): the threads that wait on it sleep.
+        if (plat::hold_in_background()) {
+            while (plat::hold_in_background()) plat::sleep_ns(50'000'000);
+            next = plat::monotonic_ns();
+        }
         next += display_period_ns();
         int64_t wait = int64_t(next - plat::monotonic_ns());
         if (wait > 0) plat::sleep_ns(wait);

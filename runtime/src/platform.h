@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace nx::plat {
@@ -122,6 +123,21 @@ void write_watch_will_write(uint64_t addr, uint64_t size);
 // NX_HEADLESS=1: no visible window (it is created hidden) and nothing presented; frames still render and
 // NX_DUMP_FRAMES still writes them. For unattended test runs.
 bool headless();
+// Android: true while the app is in the background (home, the app switcher, the screen off) and the game is to hold
+// there, the present (nvn_queue.cpp) and the vsync event (hle_vi.cpp) waiting until the window is back, so the game
+// uses no CPU and Android does not kill it for "excessive cpu". NX_RUN_IN_BACKGROUND=1: run on. Always false on PC,
+// where a minimized window keeps running.
+inline bool hold_in_background() {
+#if defined(__ANDROID__)
+    static const bool run_on = [] {
+        const char* e = std::getenv("NX_RUN_IN_BACKGROUND");
+        return e && e[0] == '1';
+    }();
+    return !run_on && !headless() && window_minimized();
+#else
+    return false;
+#endif
+}
 // Ends the process when its memory footprint passes NX_MEM_LIMIT_GB (default 8); logs it every 30 s (macOS).
 void start_memory_guard();
 // How much of [from, to) (monotonic ns) the memory guard spent reading (memguard_android.cpp; 0 elsewhere).
