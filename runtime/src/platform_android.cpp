@@ -820,9 +820,10 @@ void on_cmd(android_app* app, int32_t cmd) {
     using namespace nx::plat;
     switch (cmd) {
         case APP_CMD_INIT_WINDOW: {
+            // The window is handed out (window_size below waits for it), but shown as visible, with a new generation,
+            // only once its buffer geometry is set: the game held in the background (plat::hold_in_background) goes
+            // on at that point and makes its new swapchain at once.
             g_window = app->window;
-            g_window_gen++;
-            g_visible = true;
             const char* fsr = std::getenv("NX_FSR");
             if (!(fsr && fsr[0] == '1')) {
                 uint32_t rw = 0, rh = 0;
@@ -837,6 +838,8 @@ void on_cmd(android_app* app, int32_t cmd) {
                     nx::log("android: ANativeWindow buffer geometry set to %dx%d (screen %dx%d)", bw, bh, sw, sh);
                 }
             }
+            g_window_gen++;
+            g_visible = true;
             request_frame_rate(app->window);
             request_immersive();
             break;

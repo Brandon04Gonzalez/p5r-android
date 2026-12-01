@@ -628,13 +628,12 @@ void pace_present(int interval) {
 // but the game ran on, its logic and its replay, and kept about half a core busy; Android kills a background app
 // that uses more than 25% of a core over 5 minutes ("excessive cpu"). Hold the game at its present until the window
 // is back: its other threads wait on this one, so the game pauses as a console asleep (vk_swapchain.cpp
-// wait_while_minimized, the same for the Vulkan games). NX_RUN_IN_BACKGROUND=1: run on as before.
+// wait_while_minimized, the same for the Vulkan games). plat::hold_in_background: Android only, NX_RUN_IN_BACKGROUND.
 bool hold_while_minimized() {
-    static const bool off = std::getenv("NX_RUN_IN_BACKGROUND") != nullptr;
-    if (off || plat::headless() || !plat::window_minimized()) return false;
+    if (!plat::hold_in_background()) return false;
     const uint64_t t0 = plat::monotonic_ns();
     log("nvn: in the background: the game holds at present #%llu", (unsigned long long)g_presents.load());
-    while (plat::window_minimized()) plat::sleep_ns(100'000'000);
+    while (plat::hold_in_background()) plat::sleep_ns(50'000'000);
     log("nvn: back after %.1f s in the background", double(plat::monotonic_ns() - t0) / 1e9);
     return true;
 }
