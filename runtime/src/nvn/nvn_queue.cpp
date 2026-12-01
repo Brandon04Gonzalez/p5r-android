@@ -624,7 +624,23 @@ void pace_present(int interval) {
     next = (next > now || now - next < period ? next : now) + period;
 }
 
+// In the background (Android: home, the app switcher, the screen off) there is no window: gpu_present draws nothing,
+// but the game ran on, its logic and its replay, and kept about half a core busy; Android kills a background app
+// that uses more than 25% of a core over 5 minutes ("excessive cpu"). Hold the game at its present until the window
+// is back: its other threads wait on this one, so the game pauses as a console asleep (vk_swapchain.cpp
+// wait_while_minimized, the same for the Vulkan games). NX_RUN_IN_BACKGROUND=1: run on as before.
+bool hold_while_minimized() {
+    static const bool off = std::getenv("NX_RUN_IN_BACKGROUND") != nullptr;
+    if (off || plat::headless() || !plat::window_minimized()) return false;
+    const uint64_t t0 = plat::monotonic_ns();
+    log("nvn: in the background: the game holds at present #%llu", (unsigned long long)g_presents.load());
+    while (plat::window_minimized()) plat::sleep_ns(100'000'000);
+    log("nvn: back after %.1f s in the background", double(plat::monotonic_ns() - t0) / 1e9);
+    return true;
+}
+
 void QueuePresentTexture(CPU& c) {
+    const bool held = hold_while_minimized();
     dropouts_present();
     const uint64_t origin = g_frame_origin.exchange(0);  // set by the game for this frame (frame_origin_ns), or 0
     // The frame's work, from the end of the last present's pacing to just before the next pace sleep (perf_hint.cpp: ADPF on Android).
@@ -648,7 +664,7 @@ void QueuePresentTexture(CPU& c) {
             queued[next_slot] = worker_run([texture, crop, origin] { gpu_present(texture, crop.data(), origin); });
             next_slot ^= 1;
         }
-        if (work_from) plat::perf_hint_frame(int64_t(plat::monotonic_ns() - work_from));
+        if (work_from && !held) plat::perf_hint_frame(int64_t(plat::monotonic_ns() - work_from));  // not the time held
         pace_present(w->interval);
     }
     work_from = plat::monotonic_ns();

@@ -1377,7 +1377,9 @@ extern "C" void android_main(android_app* app) {
     for (;;) {
         int events;
         android_poll_source* src;
-        while (ALooper_pollOnce(started ? 16 : 50, nullptr, &events, reinterpret_cast<void**>(&src)) >= 0) {
+        // In the background, wake less often (the window coming back wakes the looper at once).
+        const bool background = started && window_minimized();
+        while (ALooper_pollOnce(background ? 250 : started ? 16 : 50, nullptr, &events, reinterpret_cast<void**>(&src)) >= 0) {
             if (src) src->process(app, src);
             if (app->destroyRequested) _exit(0);
         }
